@@ -2,7 +2,7 @@
 
 Squelette : SDL3 (fenetre/entrees) + bgfx (rendu). Cible : Windows et Linux.
 Contenu actuel : rendu 3D, camera libre, chargement de modeles (Assimp : FBX, OBJ, STL, glTF/GLB, PLY, DAE, 3DS) avec
-textures, ECS (EnTT) et physique (Jolt), joueur et tir. Shaders dans `shaders/`, compiles au build.
+textures, ECS (EnTT) et physique (Jolt), joueur, tir et audio 3D (miniaudio). Shaders dans `shaders/`, compiles au build.
 
 ## Prerequis
 - CMake >= 3.24, Git
@@ -39,6 +39,7 @@ Dans les deux modes :
 - Glisser un modele sur la fenetre : l'ajouter a la scene (il tombe sur le sol)
 - Suppr / Retour arriere : retirer le dernier objet ajoute (modele ou boite)
 - V : activer / couper la synchronisation verticale (vsync)
+- **M** : couper / remettre le son
 - Echap : quitter
 
 ## Notes
@@ -88,6 +89,19 @@ Dans les deux modes :
   de l'ecran devient rouge un court instant quand un tir touche.
 - Le joueur ne se tire pas dessus : ses propres corps sont ignores par le rayon.
 
+## Audio (miniaudio)
+- Sons **3D positionnes** : stereo selon la direction (gauche / droite par rapport a ce que regarde le joueur), volume
+  qui baisse avec la distance (1 m = plein volume, 20 m = environ 1/20). Les oreilles suivent la camera.
+- Sons actuels : tir, impact (choc entre objets, balle qui touche), casse (objet detruit), pas, atterrissage.
+  Le volume d'un impact depend de sa vitesse ; un gros tas d'objets ne joue que les 6 chocs les plus forts par image.
+- Les sons sont **generes par le code** au demarrage (aucun fichier a distribuer). Pour utiliser de vrais sons, deposer
+  des fichiers WAV dans `assets/sounds/` (a cote de l'executable, depuis le dossier de lancement) :
+  `shot.wav`, `impact.wav`, `break.wav`, `step.wav`, `land.wav` — chacun remplace le son genere correspondant.
+- Pas de peripherique audio (ou pilote absent) : le message `Audio : aucun peripherique...` s'affiche et le jeu
+  continue sans son. Linux : miniaudio charge ALSA / PulseAudio / PipeWire a l'execution, rien de plus a installer.
+- Repere : le moteur est en main gauche (+Z devant), miniaudio en main droite ; `audio.cpp` inverse Z, sinon la gauche
+  et la droite seraient inversees.
+
 ## Structure du code (src/)
 | Fichier | Role |
 |---|---|
@@ -96,6 +110,7 @@ Dans les deux modes :
 | `components.h` | Composants ECS (donnees pures) : `Name`, `Transform`, `Spin`, `RigidBody`, `CharacterBody`, `Player`, `Health`, `Lifetime`, `MeshRenderer`, `CubeRenderer`, `BoxRenderer` |
 | `transform_math.h` | Maths : quaternions, matrice monde d'un `Transform` |
 | `scene.*` | `Scene` : registre EnTT, creation d'entites et systemes (animation, physique, rendu) |
+| `audio.*` | `Audio` : miniaudio, sons generes par le code, voix positionnees dans l'espace |
 | `physics.*` | `Physics` : moteur physique Jolt (corps en boite, pas fixe), cache l'API de Jolt |
 | `window.*` | `Window` : fenetre SDL3, handles natifs, capture de la souris |
 | `renderer.*` | `Renderer` : bgfx, shaders integres, dessin du cube / des boites / des modeles (recoit une matrice monde), texte de debug |

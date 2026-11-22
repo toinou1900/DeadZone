@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 struct BoxBodyDesc {
     float position[3]        = {0.0f, 0.0f, 0.0f};
@@ -33,6 +34,12 @@ struct RayHit {
     float    distance    = 0.0f;
 };
 
+// Un choc entre deux corps (un seul evenement par nouveau contact).
+struct ContactEvent {
+    float position[3] = {0.0f, 0.0f, 0.0f}; // point de contact (repere du monde)
+    float speed       = 0.0f;               // vitesse relative d'impact le long de la normale (m/s)
+};
+
 class Physics {
 public:
     static constexpr uint32_t kInvalidBody = 0xFFFFFFFFu;
@@ -61,6 +68,10 @@ public:
     bool getTransform(uint32_t body, float position[3], float rotation[4]) const;
 
     uint32_t bodyCount() const;
+
+    // Recupere (et vide) les chocs survenus depuis le dernier appel : ceux dont la vitesse d'impact depasse ~1 m/s.
+    // Sert a jouer les sons d'impact. Au plus 512 evenements sont gardes entre deux appels.
+    void collectContacts(std::vector<ContactEvent>& out);
 
     // Tire un rayon (direction unitaire) et retourne le premier corps touche dans `maxDistance`.
     // Les personnages (le joueur lui-meme) sont ignores.

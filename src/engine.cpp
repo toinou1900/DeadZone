@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 // Duree maximale d'une image (secondes) pour la simulation. Si la fenetre a ete cachee ou le programme
@@ -13,6 +14,10 @@ constexpr float kFireInterval = 0.12f; // secondes entre deux tirs en rafale
 constexpr float kFireRange    = 200.0f;
 constexpr float kFireDamage   = 1.0f;
 constexpr float kFireImpulse  = 800.0f; // N.s : un caisson de ~200 kg part a ~4 m/s
+
+constexpr int   kMaxImpactSoundsPerFrame = 6;    // on ne joue que les chocs les plus forts de l'image
+constexpr float kStepLength             = 2.2f;  // metres entre deux bruits de pas
+constexpr float kLandingMinSpeed        = 4.0f;  // vitesse de chute (m/s) a partir de laquelle on entend l'atterrissage
 
 constexpr float kThrowSpeed = 16.0f;
 constexpr float kBoxHalfSize = 0.3f;
@@ -29,6 +34,7 @@ bool Engine::init(int argc, char** argv) {
     if (!m_renderer.init(m_window)) return false;
     if (!m_physics.init()) return false;
     m_scene.setPhysics(&m_physics);
+    m_audio.init(); // pas de peripherique audio : on continue sans son
 
     buildDefaultScene();
     if (argc > 1) spawnModel(argv[1]);
@@ -59,6 +65,7 @@ void Engine::run() {
 
 void Engine::shutdown() {
     m_scene.clear();        // retire les corps physiques et libere les buffers GPU des modeles (avant l'arret de bgfx)
+    m_audio.shutdown();
     m_physics.shutdown();
     m_renderer.shutdown();
     m_window.destroy();
@@ -100,6 +107,7 @@ void Engine::handleEvent(const SDL_Event& e) {
         if (e.key.key == SDLK_F) togglePlayerMode();
         if (e.key.key == SDLK_TAB) { m_mouseLocked = !m_mouseLocked; updateMouseCapture(); }
         if (e.key.key == SDLK_V) m_renderer.setVsync(!m_renderer.vsync());
+        if (e.key.key == SDLK_M) { m_muted = !m_muted; m_audio.setMasterVolume(m_muted ? 0.0f : 1.0f); }
         if (e.key.key == SDLK_R) { m_scene.clear(); buildDefaultScene(); m_error.clear(); m_throwCount = 0; }
         if (e.key.key == SDLK_DELETE || e.key.key == SDLK_BACKSPACE) m_scene.destroyLastSpawned();
         break;
@@ -175,6 +183,53 @@ void Engine::update(float dt) {
         const float up    = (keys[SDL_SCANCODE_SPACE] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_LCTRL] ? 1.0f : 0.0f);
         m_camera.move(forward * speed, right * speed, up * speed);
     }
+
+    updateAudio(dt);
+}
+
+void Engine::updateAudio(float dt) {
+    // Les oreilles suivent la camera
+    float pos[3], fwd[3];
+    m_camera.position(pos);
+    m_camera.forward(fwd);
+    m_audio.setListener(pos, fwd);
+
+    // Chocs entre objets : on ne joue que les plus forts (un gros tas de boites en genererait des milliers)
+    m_contacts.clear();
+    m_physics.collectContacts(m_contacts);
+    if (m_contacts.size() > static_cast<size_t>(kMaxImpactSoundsPerFrame)) {
+        std::partial_sort(m_contacts.begin(), m_contacts.begin() + kMaxImpactSoundsPerFrame, m_contacts.end(),
+                          [](const ContactEvent& a, const ContactEvent& b) { return a.speed > b.speed; });
+        m_contacts.resize(kMaxImpactSoundsPerFrame);
+    }
+    std::uniform_real_distribution<float> pitchDist(0.9f, 1.1f);
+    for (const ContactEvent& c : m_contacts)
+        m_audio.play(Sound::Impact, c.position, std::min(1.0f, std::max(0.15f, c.speed / 10.0f)), pitchDist(m_rng));
+
+    // Pas et atterrissage du joueur
+    if (!m_playerMode || dt <= 0.0f) { m_hasLastPos = false; return; }
+    const bool ground = m_scene.playerOnGround();
+    if (m_hasLastPos) {
+        const float dx = pos[0] - m_lastPos[0], dy = pos[1] - m_lastPos[1], dz = pos[2] - m_lastPos[2];
+        const float horizontal = std::sqrt(dx * dx + dz * dz);
+        if (horizontal < 3.0f && std::fabs(dy) < 3.0f) { // sinon : teleportation (reapparition...), on ignore
+            const float feet[3] = {pos[0], pos[1] - m_scene.playerEyeHeight(), pos[2]};
+            if (ground) {
+                if (!m_wasOnGround && m_airVy < -kLandingMinSpeed)
+                    m_audio.play(Sound::Land, feet, std::min(1.0f, std::max(0.3f, -m_airVy / 12.0f)), pitchDist(m_rng));
+                m_stepDistance += horizontal;
+                if (m_stepDistance >= kStepLength) {
+                    m_audio.play(Sound::Footstep, feet, 0.6f, pitchDist(m_rng));
+                    m_stepDistance = 0.0f;
+                }
+            } else {
+                m_airVy = dy / dt;
+            }
+        }
+    }
+    m_wasOnGround = ground;
+    for (int i = 0; i < 3; ++i) m_lastPos[i] = pos[i];
+    m_hasLastPos = true;
 }
 
 void Engine::render(float dt) {
@@ -203,9 +258,10 @@ void Engine::render(float dt) {
     m_renderer.text(1, 7, 0x07, "Glisser un modele (.fbx .obj .stl .gltf .glb .ply .dae .3ds) sur la fenetre : l'ajouter a la scene");
 
     int y = 9;
-    m_renderer.text(1, y++, 0x0b, "Mode : %s%s%s", m_playerMode ? "joueur" : "camera libre",
+    m_renderer.text(1, y++, 0x0b, "Mode : %s%s%s   Son : %s (M)", m_playerMode ? "joueur" : "camera libre",
                     m_playerMode ? (m_scene.playerOnGround() ? "  (au sol)" : "  (en l'air)") : "",
-                    m_mouseLocked ? "   [souris verrouillee]" : "");
+                    m_mouseLocked ? "   [souris verrouillee]" : "",
+                    !m_audio.initialized() ? "indisponible" : (m_muted ? "coupe" : "on"));
     m_renderer.text(1, y++, 0x0e, "Scene : %u entites, %u / %u corps physiques%s", static_cast<unsigned>(m_scene.entityCount()),
                     m_physics.bodyCount(), Physics::kMaxBodies, m_physicsPaused ? "   [PHYSIQUE EN PAUSE]" : "");
     const auto& models = m_scene.models();
@@ -255,7 +311,12 @@ void Engine::fire() {
     float pos[3], fwd[3];
     m_camera.position(pos);
     m_camera.forward(fwd);
-    if (m_scene.shoot(pos, fwd, kFireRange, kFireDamage, kFireImpulse)) m_hitFlash = 0.15f;
+    m_audio.play2D(Sound::Shot, 0.8f);
+    ShotResult shot;
+    if (m_scene.shoot(pos, fwd, kFireRange, kFireDamage, kFireImpulse, &shot)) {
+        m_hitFlash = 0.15f;
+        m_audio.play(shot.destroyed ? Sound::Break : Sound::Impact, shot.position, shot.destroyed ? 1.0f : 0.7f);
+    }
 }
 
 void Engine::throwBox() {

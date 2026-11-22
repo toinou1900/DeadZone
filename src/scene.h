@@ -12,6 +12,11 @@
 class Physics;
 class Renderer;
 
+struct ShotResult {
+    float position[3] = {0.0f, 0.0f, 0.0f}; // point d'impact
+    bool  destroyed   = false;              // l'objet touche a ete detruit par ce tir
+};
+
 class Scene {
 public:
     Scene() = default;
@@ -47,7 +52,9 @@ public:
     // Tire un rayon depuis `origin` dans la direction `direction` (unitaire), sur au plus `range` metres.
     // Si un corps est touche : il recoit une impulsion, perd `damage` points de vie (detruit a zero) et une marque
     // d'impact apparait. Retourne true si quelque chose a ete touche.
-    bool shoot(const float origin[3], const float direction[3], float range, float damage, float impulse);
+    // `result` (optionnel) recoit le point d'impact et l'indication "detruit" (pour jouer les sons).
+    bool shoot(const float origin[3], const float direction[3], float range, float damage, float impulse,
+               ShotResult* result = nullptr);
 
     // --- Systemes
     void update(float dt);        // animations (Spin) des entites sans corps physique

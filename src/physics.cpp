@@ -8,6 +8,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -78,6 +80,40 @@ private:
     const std::vector<JPH::BodyID>& m_ids;
 };
 
+// Enregistre les nouveaux contacts assez violents pour faire du bruit. Jolt appelle cette classe depuis plusieurs
+// threads : la liste est protegee par un verrou.
+class ContactListenerImpl final : public JPH::ContactListener {
+public:
+    static constexpr float  kMinImpactSpeed = 1.0f;
+    static constexpr size_t kMaxEvents      = 512;
+
+    void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+                        JPH::ContactSettings&) override {
+        if (manifold.mRelativeContactPointsOn1.empty()) return;
+        const JPH::RVec3 point = manifold.GetWorldSpaceContactPointOn1(0);
+        const JPH::Vec3  relative = body1.GetPointVelocity(point) - body2.GetPointVelocity(point);
+        const float speed = std::fabs(relative.Dot(manifold.mWorldSpaceNormal));
+        if (speed < kMinImpactSpeed) return;
+
+        ContactEvent e;
+        e.position[0] = static_cast<float>(point.GetX()); e.position[1] = static_cast<float>(point.GetY());
+        e.position[2] = static_cast<float>(point.GetZ());
+        e.speed = speed;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_events.size() < kMaxEvents) m_events.push_back(e);
+    }
+
+    void take(std::vector<ContactEvent>& out) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        out.insert(out.end(), m_events.begin(), m_events.end());
+        m_events.clear();
+    }
+
+private:
+    std::mutex                m_mutex;
+    std::vector<ContactEvent> m_events;
+};
+
 constexpr float    kFixedStep      = 1.0f / 60.0f;
 constexpr int      kMaxStepsPerCall = 5;   // au-dela, on abandonne le retard plutot que de s'effondrer ("spirale de la mort")
 // Capacites du moteur (memoire reservee a l'avance). Un gros tas de boites genere beaucoup de paires et de contacts.
@@ -92,6 +128,7 @@ struct Physics::Impl {
     // (paires de corps et contacts) : trop petite, Jolt plante des qu'un gros tas de corps se forme.
     JPH::TempAllocatorImpl                temp{kTempMemoryBytes};
     JPH::JobSystemThreadPool              jobs;
+    ContactListenerImpl                   contactListener; // doit survivre au systeme (declare avant lui)
     BPLayerInterfaceImpl                  bpLayerInterface;
     ObjectVsBroadPhaseLayerFilterImpl     objectVsBroadPhaseFilter;
     ObjectLayerPairFilterImpl             objectLayerPairFilter;
@@ -152,6 +189,7 @@ struct Physics::Impl {
         system.Init(Physics::kMaxBodies, 0, kMaxBodyPairs, kMaxContacts,
                     bpLayerInterface, objectVsBroadPhaseFilter, objectLayerPairFilter);
         system.SetGravity(JPH::Vec3(0.0f, -9.81f, 0.0f));
+        system.SetContactListener(&contactListener);
     }
 };
 
@@ -240,6 +278,10 @@ bool Physics::getTransform(uint32_t body, float position[3], float rotation[4]) 
     position[0] = static_cast<float>(p.GetX()); position[1] = static_cast<float>(p.GetY()); position[2] = static_cast<float>(p.GetZ());
     rotation[0] = q.GetX(); rotation[1] = q.GetY(); rotation[2] = q.GetZ(); rotation[3] = q.GetW();
     return true;
+}
+
+void Physics::collectContacts(std::vector<ContactEvent>& out) {
+    if (m_impl) m_impl->contactListener.take(out);
 }
 
 uint32_t Physics::bodyCount() const {

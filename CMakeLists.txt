@@ -95,7 +95,16 @@ FetchContent_Declare(JoltPhysics
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  Build) # le CMakeLists.txt de Jolt est dans le sous-dossier Build
 
-FetchContent_MakeAvailable(SDL3 bgfx_cmake assimp EnTT stb JoltPhysics)
+# ------------------------------------------------------------ miniaudio
+# Audio (sons 3D) : un seul fichier d'en-tete. Il a un CMakeLists.txt, mais on n'en a pas besoin :
+# SOURCE_SUBDIR pointe vers un dossier inexistant pour que CMake se contente de telecharger les sources.
+FetchContent_Declare(miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG        0.11.25
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  _no_cmake)
+
+FetchContent_MakeAvailable(SDL3 bgfx_cmake assimp EnTT stb JoltPhysics miniaudio)
 
 set(CMAKE_C_FLAGS   "${DZ_SAVED_C_FLAGS}")
 set(CMAKE_CXX_FLAGS "${DZ_SAVED_CXX_FLAGS}")
@@ -144,10 +153,13 @@ add_executable(DeadZone
     src/model.cpp
     src/scene.cpp
     src/physics.cpp
+    src/audio.cpp
     src/texture.cpp
     ${DZ_VS_FILES} ${DZ_FS_FILES})
-target_include_directories(DeadZone PRIVATE ${DZ_SHADER_OUT} ${stb_SOURCE_DIR})
-target_link_libraries(DeadZone PRIVATE SDL3::SDL3 assimp::assimp EnTT::EnTT Jolt bgfx bx bimg bimg_decode)
+target_include_directories(DeadZone PRIVATE ${DZ_SHADER_OUT} ${stb_SOURCE_DIR} ${miniaudio_SOURCE_DIR})
+find_package(Threads REQUIRED) # miniaudio (Linux : threads et chargement dynamique des pilotes audio)
+target_link_libraries(DeadZone PRIVATE SDL3::SDL3 assimp::assimp EnTT::EnTT Jolt bgfx bx bimg bimg_decode
+                      Threads::Threads ${CMAKE_DL_LIBS})
 
 if(WIN32 AND MSVC)
     target_compile_options(DeadZone PRIVATE /W4 /utf-8)

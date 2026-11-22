@@ -1,6 +1,7 @@
 // DeadZone Engine - le moteur : relie fenetre, rendu, physique, camera et scene (ECS), et fait tourner la boucle de jeu
 #pragma once
 
+#include "audio.h"
 #include "camera.h"
 #include "physics.h"
 #include "renderer.h"
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <vector>
 
 union SDL_Event;
 
@@ -33,10 +35,12 @@ private:
     void throwBox();                          // lance une boite devant la camera
     void togglePlayerMode();                  // joueur <-> camera libre
     void fire();                              // un tir depuis la camera
+    void updateAudio(float dt);               // oreilles, sons d'impact, pas du joueur
     void updateMouseCapture();                // capture la souris si clic droit maintenu ou souris verrouillee
     bool checkPhysicsCapacity();              // false (et message d'erreur) si le moteur physique est plein
 
     Window   m_window;
+    Audio    m_audio;
     Renderer m_renderer;
     Physics  m_physics;
     Camera   m_camera;
@@ -56,6 +60,15 @@ private:
     float    m_hitFlash      = 0.0f;  // le viseur devient rouge un court instant apres un tir qui touche
     uint64_t m_lastTicks     = 0;
     unsigned m_throwCount    = 0;
+
+    // Suivi du joueur pour les bruits de pas et d'atterrissage
+    std::vector<ContactEvent> m_contacts;      // chocs recuperes de la physique a chaque image
+    bool     m_hasLastPos    = false;
+    float    m_lastPos[3]    = {0.0f, 0.0f, 0.0f};
+    bool     m_wasOnGround   = true;
+    float    m_airVy         = 0.0f;           // vitesse verticale (m/s) pendant le saut / la chute
+    float    m_stepDistance  = 0.0f;           // distance marchee depuis le dernier pas
+    bool     m_muted         = false;
 
     // Compteur de FPS lisse (moyenne sur ~0,5 s) : l'image par image est trop instable pour etre lisible.
     float    m_fpsTime   = 0.0f;

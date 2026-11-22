@@ -307,10 +307,12 @@ entt::entity Scene::findByBody(uint32_t body) const {
     return found;
 }
 
-bool Scene::shoot(const float origin[3], const float direction[3], float range, float damage, float impulse) {
+bool Scene::shoot(const float origin[3], const float direction[3], float range, float damage, float impulse,
+                  ShotResult* result) {
     if (!m_physics) return false;
     RayHit hit;
     if (!m_physics->raycast(origin, direction, range, hit)) return false;
+    if (result) { for (int i = 0; i < 3; ++i) result->position[i] = hit.position[i]; result->destroyed = false; }
 
     // Marque d'impact : un petit cube jaune qui disparait vite
     const entt::entity marker = m_registry.create();
@@ -337,7 +339,10 @@ bool Scene::shoot(const float origin[3], const float direction[3], float range, 
     // Degats
     if (Health* health = m_registry.try_get<Health>(target)) {
         health->hp -= damage;
-        if (health->hp <= 0.0f) removeEntity(target);
+        if (health->hp <= 0.0f) {
+            if (result) result->destroyed = true;
+            removeEntity(target);
+        }
     }
     return true;
 }
