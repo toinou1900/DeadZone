@@ -43,6 +43,12 @@ public:
     void teleportPlayer(const float feet[3]);       // place les pieds du joueur a cet endroit, vitesse annulee
     void setPlayerVisible(bool visible);            // dessine (ou non) une boite a la place du joueur : utile en camera libre
 
+    // --- Tir
+    // Tire un rayon depuis `origin` dans la direction `direction` (unitaire), sur au plus `range` metres.
+    // Si un corps est touche : il recoit une impulsion, perd `damage` points de vie (detruit a zero) et une marque
+    // d'impact apparait. Retourne true si quelque chose a ete touche.
+    bool shoot(const float origin[3], const float direction[3], float range, float damage, float impulse);
+
     // --- Systemes
     void update(float dt);        // animations (Spin) des entites sans corps physique
     void updatePhysics(float dt); // cree les corps manquants, pilote le joueur, avance la simulation, recopie les positions
@@ -57,6 +63,7 @@ private:
     void onRigidBodyDestroyed(entt::registry& registry, entt::entity entity);
     void onCharacterDestroyed(entt::registry& registry, entt::entity entity);
     void removeEntity(entt::entity entity); // detruit l'entite et la retire des listes
+    entt::entity findByBody(uint32_t body) const; // entite qui possede ce corps physique (entt::null sinon)
 
     entt::registry            m_registry;
     std::vector<entt::entity> m_models;  // modeles 3D charges (pour l'affichage)

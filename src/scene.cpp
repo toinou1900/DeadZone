@@ -45,6 +45,16 @@ void spinSystem(entt::registry& registry, float dt) {
     });
 }
 
+// Systeme : fait vieillir les entites qui ont un Lifetime et detruit celles dont le temps est ecoule.
+void lifetimeSystem(entt::registry& registry, float dt) {
+    std::vector<entt::entity> expired;
+    registry.view<Lifetime>().each([&](entt::entity entity, Lifetime& l) {
+        l.remaining -= dt;
+        if (l.remaining <= 0.0f) expired.push_back(entity);
+    });
+    for (const entt::entity e : expired) registry.destroy(e);
+}
+
 // Systeme : cree dans le moteur physique le corps des entites qui n'en ont pas encore.
 // Retourne les entites dont le corps n'a pas pu etre cree (moteur plein) : sans corps, elles resteraient figees.
 std::vector<entt::entity> createBodiesSystem(entt::registry& registry, Physics& physics) {
@@ -198,6 +208,7 @@ entt::entity Scene::createCube(const std::string& name, float x, float y, float 
     rb.angularVelocity[0] = 0.6f; rb.angularVelocity[1] = 0.9f; rb.angularVelocity[2] = 0.3f; // il bascule en tombant
     m_registry.emplace<RigidBody>(e, rb);
     m_registry.emplace<CubeRenderer>(e);
+    m_registry.emplace<Health>(e, Health{5.0f});
     return e;
 }
 
@@ -212,6 +223,7 @@ entt::entity Scene::createModel(std::shared_ptr<Model> model, const std::string&
     rb.angularVelocity[1] = 0.8f;
     m_registry.emplace<RigidBody>(e, rb);
     m_registry.emplace<MeshRenderer>(e, MeshRenderer{std::move(model)});
+    m_registry.emplace<Health>(e, Health{10.0f});
     m_models.push_back(e);
     m_spawned.push_back(e);
     return e;
@@ -234,6 +246,7 @@ entt::entity Scene::createBox(const float position[3], const float velocity[3], 
     BoxRenderer box;
     for (int i = 0; i < 4; ++i) box.color[i] = color[i];
     m_registry.emplace<BoxRenderer>(e, box);
+    m_registry.emplace<Health>(e, Health{3.0f});
     m_spawned.push_back(e);
     return e;
 }
@@ -283,6 +296,50 @@ void Scene::clear() {
     m_models.clear();
     m_spawned.clear();
     m_player = entt::null;
+}
+
+// ------------------------------------------------------------------ Tir
+entt::entity Scene::findByBody(uint32_t body) const {
+    entt::entity found = entt::null;
+    m_registry.view<const RigidBody>().each([&](entt::entity e, const RigidBody& rb) {
+        if (rb.body == body) found = e;
+    });
+    return found;
+}
+
+bool Scene::shoot(const float origin[3], const float direction[3], float range, float damage, float impulse) {
+    if (!m_physics) return false;
+    RayHit hit;
+    if (!m_physics->raycast(origin, direction, range, hit)) return false;
+
+    // Marque d'impact : un petit cube jaune qui disparait vite
+    const entt::entity marker = m_registry.create();
+    m_registry.emplace<Name>(marker, Name{"Impact"});
+    Transform mt;
+    setPosition(mt, hit.position[0], hit.position[1], hit.position[2]);
+    mt.scale[0] = mt.scale[1] = mt.scale[2] = 0.05f;
+    m_registry.emplace<Transform>(marker, mt);
+    BoxRenderer mb;
+    mb.color[0] = 1.0f; mb.color[1] = 0.85f; mb.color[2] = 0.2f;
+    m_registry.emplace<BoxRenderer>(marker, mb);
+    m_registry.emplace<Lifetime>(marker, Lifetime{0.35f});
+
+    const entt::entity target = findByBody(hit.body);
+    if (target == entt::null) return true; // corps sans entite (ne devrait pas arriver) : l'impact est quand meme affiche
+
+    // Poussee : seulement les corps dynamiques (le sol ne bouge pas)
+    const RigidBody& rb = m_registry.get<RigidBody>(target);
+    if (rb.dynamic) {
+        const float push[3] = {direction[0] * impulse, direction[1] * impulse, direction[2] * impulse};
+        m_physics->applyImpulse(hit.body, push, hit.position);
+    }
+
+    // Degats
+    if (Health* health = m_registry.try_get<Health>(target)) {
+        health->hp -= damage;
+        if (health->hp <= 0.0f) removeEntity(target);
+    }
+    return true;
 }
 
 // ------------------------------------------------------------------ Joueur
@@ -335,6 +392,7 @@ void Scene::setPlayerVisible(bool visible) {
 // ------------------------------------------------------------------ Systemes
 void Scene::update(float dt) {
     spinSystem(m_registry, dt);
+    lifetimeSystem(m_registry, dt);
 }
 
 void Scene::updatePhysics(float dt) {

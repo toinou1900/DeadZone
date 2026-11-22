@@ -25,6 +25,14 @@ struct CharacterDesc {
     float maxPushForce = 3000.0f;
 };
 
+// Resultat d'un tir de rayon.
+struct RayHit {
+    uint32_t body        = 0xFFFFFFFFu; // corps touche
+    float    position[3] = {0.0f, 0.0f, 0.0f}; // point d'impact (repere du monde)
+    float    normal[3]   = {0.0f, 1.0f, 0.0f}; // normale de la surface touchee
+    float    distance    = 0.0f;
+};
+
 class Physics {
 public:
     static constexpr uint32_t kInvalidBody = 0xFFFFFFFFu;
@@ -53,6 +61,13 @@ public:
     bool getTransform(uint32_t body, float position[3], float rotation[4]) const;
 
     uint32_t bodyCount() const;
+
+    // Tire un rayon (direction unitaire) et retourne le premier corps touche dans `maxDistance`.
+    // Les personnages (le joueur lui-meme) sont ignores.
+    bool raycast(const float origin[3], const float direction[3], float maxDistance, RayHit& hit) const;
+
+    // Applique une impulsion (N.s) a un corps dynamique, au point donne (repere du monde) : il est pousse et peut tourner.
+    void applyImpulse(uint32_t body, const float impulse[3], const float point[3]);
 
     // ---- Personnages (capsule qui marche, saute, pousse les objets ; ne bascule jamais)
     // Un personnage est aussi un corps : il compte dans bodyCount(). Retourne kInvalidBody si le moteur est plein.

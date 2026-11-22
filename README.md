@@ -2,7 +2,7 @@
 
 Squelette : SDL3 (fenetre/entrees) + bgfx (rendu). Cible : Windows et Linux.
 Contenu actuel : rendu 3D, camera libre, chargement de modeles (Assimp : FBX, OBJ, STL, glTF/GLB, PLY, DAE, 3DS) avec
-textures, ECS (EnTT) et physique (Jolt). Shaders dans `shaders/`, compiles au build.
+textures, ECS (EnTT) et physique (Jolt), joueur et tir. Shaders dans `shaders/`, compiles au build.
 
 ## Prerequis
 - CMake >= 3.24, Git
@@ -32,6 +32,7 @@ Mode **joueur** (par defaut) :
   visible (boite orange) ; en repassant en mode joueur, il vient se poser sous la camera.
 
 Dans les deux modes :
+- **Clic gauche** (maintenu : rafale) : tirer
 - **B** : lancer une boite devant la camera
 - **P** : mettre la physique en pause / la relancer
 - **R** : reinitialiser la scene (sol, cube, joueur)
@@ -77,14 +78,22 @@ Dans les deux modes :
   Un objet lance sur lui le heurte (et peut le repousser). S'il tombe du monde (y < -40), il reapparait au depart.
 - **Interpolation** : la physique avance par pas de 1/60 s, mais l'affichage est interpole entre les deux derniers pas.
   Sans cela, a 200 FPS le mouvement (et surtout la camera) avancerait par a-coups.
-- Pas encore : sphere / forme exacte, pentes raides, articulations, raycasts, evenements de collision.
+- Pas encore : sphere / forme exacte, pentes raides, articulations, evenements de collision.
+
+## Tir
+- Clic gauche : un rayon (Jolt) part des yeux du joueur, portee 200 m, cadence 8 coups/s en maintenant le bouton.
+- L'objet touche recoit une **impulsion** (800 N.s : un caisson part a ~4 m/s, un gros bloc ne bouge presque pas), perd
+  **1 point de vie** (boites lancees : 3, cube : 5, modeles : 10) et est detruit a zero. Le sol n'a pas de points de vie.
+- Une petite marque jaune apparait au point d'impact (composant `Lifetime`, detruite apres 0,35 s). Le viseur au centre
+  de l'ecran devient rouge un court instant quand un tir touche.
+- Le joueur ne se tire pas dessus : ses propres corps sont ignores par le rayon.
 
 ## Structure du code (src/)
 | Fichier | Role |
 |---|---|
 | `main.cpp` | Point d'entree : cree le moteur et le lance |
 | `engine.*` | `Engine` : boucle de jeu, evenements, relie tous les modules |
-| `components.h` | Composants ECS (donnees pures) : `Name`, `Transform`, `Spin`, `RigidBody`, `CharacterBody`, `Player`, `MeshRenderer`, `CubeRenderer`, `BoxRenderer` |
+| `components.h` | Composants ECS (donnees pures) : `Name`, `Transform`, `Spin`, `RigidBody`, `CharacterBody`, `Player`, `Health`, `Lifetime`, `MeshRenderer`, `CubeRenderer`, `BoxRenderer` |
 | `transform_math.h` | Maths : quaternions, matrice monde d'un `Transform` |
 | `scene.*` | `Scene` : registre EnTT, creation d'entites et systemes (animation, physique, rendu) |
 | `physics.*` | `Physics` : moteur physique Jolt (corps en boite, pas fixe), cache l'API de Jolt |

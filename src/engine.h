@@ -32,6 +32,7 @@ private:
     void spawnModel(const std::string& path); // charge un fichier et cree une entite dans la scene
     void throwBox();                          // lance une boite devant la camera
     void togglePlayerMode();                  // joueur <-> camera libre
+    void fire();                              // un tir depuis la camera
     void updateMouseCapture();                // capture la souris si clic droit maintenu ou souris verrouillee
     bool checkPhysicsCapacity();              // false (et message d'erreur) si le moteur physique est plein
 
@@ -50,6 +51,9 @@ private:
     bool     m_playerMode    = true;  // true : on controle le joueur ; false : camera libre (vol)
     bool     m_minimized     = false; // fenetre reduite : on met le rendu en pause
     bool     m_physicsPaused = false;
+    bool     m_firing        = false; // clic gauche maintenu : tir en rafale
+    float    m_fireCooldown  = 0.0f;
+    float    m_hitFlash      = 0.0f;  // le viseur devient rouge un court instant apres un tir qui touche
     uint64_t m_lastTicks     = 0;
     unsigned m_throwCount    = 0;
 

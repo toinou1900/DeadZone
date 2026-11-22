@@ -97,3 +97,13 @@ struct BoxRenderer {
     bool  checker  = false;
     float repeat   = 1.0f;
 };
+
+// Points de vie : un tir en retire ; a zero ou moins, l'entite est detruite.
+struct Health {
+    float hp = 3.0f;
+};
+
+// Duree de vie : l'entite est detruite quand `remaining` (secondes) arrive a zero (marques d'impact...).
+struct Lifetime {
+    float remaining = 1.0f;
+};

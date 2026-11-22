@@ -26,17 +26,21 @@
 #   include "dxbc/fs_mesh.sc.bin.h"
 #endif
 
+#include <bx/math.h>
+
 #include "camera.h"
 #include "model.h"
 #include "texture.h"
 #include "window.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 
 namespace {
 
 const bgfx::ViewId kMainView = 0;
+const bgfx::ViewId kUiView   = 1; // 2D (viseur), dessinee apres la 3D
 
 const bgfx::EmbeddedShader kEmbeddedShaders[] = {
     BGFX_EMBEDDED_SHADER(vs_cube),
@@ -145,12 +149,11 @@ bool Renderer::init(const Window& window) {
     bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x1a1a2eff, 1.0f, 0);
 
     // --- Cube
-    bgfx::VertexLayout layout;
-    layout.begin()
+    m_colorLayout.begin()
         .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0,   4, bgfx::AttribType::Uint8, true)
         .end();
-    m_cubeVbh = bgfx::createVertexBuffer(bgfx::makeRef(kCubeVertices, sizeof(kCubeVertices)), layout);
+    m_cubeVbh = bgfx::createVertexBuffer(bgfx::makeRef(kCubeVertices, sizeof(kCubeVertices)), m_colorLayout);
     m_cubeIbh = bgfx::createIndexBuffer(bgfx::makeRef(kCubeIndices, sizeof(kCubeIndices)));
 
     // --- Shaders et uniforms
@@ -271,6 +274,48 @@ void Renderer::drawModel(const Model& model, const float* world) {
         bgfx::setState(BGFX_STATE_DEFAULT & ~BGFX_STATE_CULL_MASK);
         bgfx::submit(kMainView, m_meshProgram);
     }
+}
+
+void Renderer::drawCrosshair(bool hit) {
+    // Vue 2D : repere en pixels, origine en haut a gauche
+    float view[16], proj[16];
+    bx::mtxIdentity(view);
+    bx::mtxOrtho(proj, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 0.0f, 100.0f, 0.0f,
+                 bgfx::getCaps()->homogeneousDepth);
+    bgfx::setViewTransform(kUiView, view, proj);
+    bgfx::setViewRect(kUiView, 0, 0, static_cast<uint16_t>(m_width), static_cast<uint16_t>(m_height));
+
+    // Quatre traits (haut, bas, gauche, droite) autour du centre, avec un contour noir pour rester lisible partout.
+    const float s   = std::max(1.0f, static_cast<float>(m_height) / 720.0f); // suit la taille de la fenetre
+    const float cx  = 0.5f * static_cast<float>(m_width), cy = 0.5f * static_cast<float>(m_height);
+    const float gap = (hit ? 7.0f : 4.0f) * s, len = 9.0f * s, thick = 1.0f * s, outline = 1.0f * s;
+    const uint32_t color = hit ? 0xff2020ffu : 0xffffffffu; // ABGR
+    const uint32_t black = 0xff000000u;
+
+    struct Vertex { float x, y, z; uint32_t abgr; };
+    Vertex verts[8 * 6];
+    uint32_t n = 0;
+    auto rect = [&](float x0, float y0, float x1, float y1, uint32_t abgr) {
+        const Vertex v[6] = {{x0, y0, 0.0f, abgr}, {x1, y0, 0.0f, abgr}, {x1, y1, 0.0f, abgr},
+                             {x0, y0, 0.0f, abgr}, {x1, y1, 0.0f, abgr}, {x0, y1, 0.0f, abgr}};
+        for (const Vertex& vv : v) verts[n++] = vv;
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        const float e = (pass == 0) ? outline : 0.0f; // passe 0 : contour (plus gros), passe 1 : trait colore
+        const uint32_t c = (pass == 0) ? black : color;
+        rect(cx - thick - e, cy - gap - len - e, cx + thick + e, cy - gap + e, c);        // haut
+        rect(cx - thick - e, cy + gap - e,       cx + thick + e, cy + gap + len + e, c); // bas
+        rect(cx - gap - len - e, cy - thick - e, cx - gap + e,   cy + thick + e, c);      // gauche
+        rect(cx + gap - e,       cy - thick - e, cx + gap + len + e, cy + thick + e, c);  // droite
+    }
+
+    bgfx::TransientVertexBuffer tvb;
+    if (bgfx::getAvailTransientVertexBuffer(n, m_colorLayout) < n) return;
+    bgfx::allocTransientVertexBuffer(&tvb, n, m_colorLayout);
+    std::copy(verts, verts + n, reinterpret_cast<Vertex*>(tvb.data));
+    bgfx::setVertexBuffer(0, &tvb);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A); // pas de profondeur : toujours par-dessus la scene
+    bgfx::submit(kUiView, m_cubeProgram);
 }
 
 void Renderer::text(int x, int y, uint8_t attr, const char* format, ...) {

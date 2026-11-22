@@ -9,6 +9,11 @@ namespace {
 // bloque un moment, la premiere image au retour aurait un `dt` enorme : tout sauterait d'un coup.
 constexpr float kMaxDt = 0.1f;
 
+constexpr float kFireInterval = 0.12f; // secondes entre deux tirs en rafale
+constexpr float kFireRange    = 200.0f;
+constexpr float kFireDamage   = 1.0f;
+constexpr float kFireImpulse  = 800.0f; // N.s : un caisson de ~200 kg part a ~4 m/s
+
 constexpr float kThrowSpeed = 16.0f;
 constexpr float kBoxHalfSize = 0.3f;
 
@@ -119,12 +124,14 @@ void Engine::handleEvent(const SDL_Event& e) {
             m_mouseLook = true;
             updateMouseCapture();
         }
+        if (e.button.button == SDL_BUTTON_LEFT) m_firing = true;
         break;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button == SDL_BUTTON_RIGHT) {
             m_mouseLook = false;
             updateMouseCapture();
         }
+        if (e.button.button == SDL_BUTTON_LEFT) m_firing = false;
         break;
     case SDL_EVENT_MOUSE_MOTION:
         if (m_mouseLook || m_mouseLocked) m_camera.look(e.motion.xrel, e.motion.yrel);
@@ -136,6 +143,14 @@ void Engine::handleEvent(const SDL_Event& e) {
 
 void Engine::update(float dt) {
     m_scene.update(dt); // animations
+
+    // Tir (clic gauche maintenu = rafale)
+    m_fireCooldown -= dt;
+    m_hitFlash     -= dt;
+    if (m_firing && m_fireCooldown <= 0.0f) {
+        fire();
+        m_fireCooldown = kFireInterval;
+    }
 
     // Touches physiques : WASD en QWERTY = ZQSD en AZERTY
     const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -174,6 +189,7 @@ void Engine::render(float dt) {
 
     m_renderer.beginFrame(m_camera);
     m_scene.render(m_renderer);
+    m_renderer.drawCrosshair(m_hitFlash > 0.0f);
 
     // --- Texte de debug
     m_renderer.text(1, 1, 0x0f, "DeadZone Engine");
@@ -183,7 +199,7 @@ void Engine::render(float dt) {
         m_renderer.text(1, 5, 0x07, "ZQSD / WASD : marcher   Espace : sauter   Shift : courir   Souris : regarder (clic droit maintenu, ou Tab pour verrouiller)");
     else
         m_renderer.text(1, 5, 0x07, "ZQSD / WASD : voler   Espace / Ctrl : monter / descendre   Shift : vite   Souris : regarder (clic droit maintenu, ou Tab)");
-    m_renderer.text(1, 6, 0x07, "B : lancer une boite   F : joueur / camera libre   P : pause   R : reinitialiser   V : vsync   Suppr : retirer   Echap : quitter");
+    m_renderer.text(1, 6, 0x07, "Clic gauche : tirer   B : lancer une boite   F : joueur / camera libre   P : pause   R : reinitialiser   V : vsync   Suppr : retirer   Echap : quitter");
     m_renderer.text(1, 7, 0x07, "Glisser un modele (.fbx .obj .stl .gltf .glb .ply .dae .3ds) sur la fenetre : l'ajouter a la scene");
 
     int y = 9;
@@ -233,6 +249,13 @@ void Engine::spawnModel(const std::string& path) {
     const float side = (n % 2 == 0) ? 1.0f : -1.0f;
     const float x = side * 3.0f * static_cast<float>(n / 2 + 1);
     m_scene.createModel(std::move(model), name, x, 3.0f, 0.0f);
+}
+
+void Engine::fire() {
+    float pos[3], fwd[3];
+    m_camera.position(pos);
+    m_camera.forward(fwd);
+    if (m_scene.shoot(pos, fwd, kFireRange, kFireDamage, kFireImpulse)) m_hitFlash = 0.15f;
 }
 
 void Engine::throwBox() {

@@ -31,6 +31,7 @@ public:
     void drawCube(const float* world);                        // cube colore par sommets
     void drawBox(const float* world, const float color[4], bool checker, float repeat); // boite eclairee unie / damier
     void drawModel(const Model& model, const float* world);
+    void drawCrosshair(bool hit);                             // viseur au centre de l'ecran (rouge si `hit`)
     void text(int x, int y, uint8_t attr, const char* format, ...);
     void endFrame();
 
@@ -42,6 +43,7 @@ private:
     uint32_t                 m_width  = 0;
     uint32_t                 m_height = 0;
 
+    bgfx::VertexLayout       m_colorLayout; // position + couleur par sommet (cube, viseur)
     bgfx::VertexBufferHandle m_cubeVbh     = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle  m_cubeIbh     = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle      m_cubeProgram = BGFX_INVALID_HANDLE;

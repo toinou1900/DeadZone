@@ -6,6 +6,10 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -61,6 +65,17 @@ public:
         if (layer == Layers::NON_MOVING) return bpLayer == BroadPhaseLayers::MOVING;
         return true;
     }
+};
+
+// Filtre de tir : ignore une liste de corps (les corps "interieurs" des personnages).
+class IgnoreBodiesFilter final : public JPH::BodyFilter {
+public:
+    explicit IgnoreBodiesFilter(const std::vector<JPH::BodyID>& ids) : m_ids(ids) {}
+    bool ShouldCollide(const JPH::BodyID& id) const override {
+        return std::find(m_ids.begin(), m_ids.end(), id) == m_ids.end();
+    }
+private:
+    const std::vector<JPH::BodyID>& m_ids;
 };
 
 constexpr float    kFixedStep      = 1.0f / 60.0f;
@@ -229,6 +244,45 @@ bool Physics::getTransform(uint32_t body, float position[3], float rotation[4]) 
 
 uint32_t Physics::bodyCount() const {
     return m_impl ? m_impl->system.GetNumBodies() : 0;
+}
+
+bool Physics::raycast(const float origin[3], const float direction[3], float maxDistance, RayHit& hit) const {
+    if (!m_impl) return false;
+
+    std::vector<JPH::BodyID> ignored; // le joueur ne doit pas se toucher lui-meme (le rayon part de ses yeux)
+    for (const auto& c : m_impl->characters)
+        if (c) ignored.push_back(c->character->GetInnerBodyID());
+
+    const JPH::RRayCast ray(JPH::RVec3(origin[0], origin[1], origin[2]),
+                            JPH::Vec3(direction[0], direction[1], direction[2]) * maxDistance);
+    JPH::RayCastResult result;
+    const bool found = m_impl->system.GetNarrowPhaseQuery().CastRay(ray, result,
+        m_impl->system.GetDefaultBroadPhaseLayerFilter(Layers::MOVING),
+        m_impl->system.GetDefaultLayerFilter(Layers::MOVING),
+        IgnoreBodiesFilter(ignored));
+    if (!found) return false;
+
+    const JPH::RVec3 point = ray.GetPointOnRay(result.mFraction);
+    hit.body        = result.mBodyID.GetIndexAndSequenceNumber();
+    hit.position[0] = static_cast<float>(point.GetX());
+    hit.position[1] = static_cast<float>(point.GetY());
+    hit.position[2] = static_cast<float>(point.GetZ());
+    hit.distance    = result.mFraction * maxDistance;
+    hit.normal[0] = -direction[0]; hit.normal[1] = -direction[1]; hit.normal[2] = -direction[2]; // repli : face au tireur
+    JPH::BodyLockRead lock(m_impl->system.GetBodyLockInterface(), result.mBodyID);
+    if (lock.Succeeded()) {
+        const JPH::Vec3 n = lock.GetBody().GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point);
+        hit.normal[0] = n.GetX(); hit.normal[1] = n.GetY(); hit.normal[2] = n.GetZ();
+    }
+    return true;
+}
+
+void Physics::applyImpulse(uint32_t body, const float impulse[3], const float point[3]) {
+    if (!m_impl || body == kInvalidBody) return;
+    JPH::BodyInterface& bodies = m_impl->system.GetBodyInterface();
+    const JPH::BodyID id(body);
+    if (!bodies.IsAdded(id)) return;
+    bodies.AddImpulse(id, JPH::Vec3(impulse[0], impulse[1], impulse[2]), JPH::RVec3(point[0], point[1], point[2]));
 }
 
 // ------------------------------------------------------------------ Personnages
