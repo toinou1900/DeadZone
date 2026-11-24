@@ -1,5 +1,10 @@
 #include "audio.h"
 
+// Windows : <windows.h> (inclus par miniaudio) definit des macros `min` et `max` qui cassent std::min / std::max.
+// NOMINMAX les desactive ; et partout ici on ecrit (std::max)(...) : avec les parentheses, meme une macro ne s'applique pas.
+#if defined(_WIN32) && !defined(NOMINMAX)
+#   define NOMINMAX
+#endif
 #define MINIAUDIO_IMPLEMENTATION
 // Les avertissements du code de miniaudio ne nous concernent pas : on les coupe le temps de l'inclusion.
 #if defined(_MSC_VER)
@@ -49,7 +54,7 @@ struct Noise { // bruit blanc reproductible (xorshift) : les sons sont identique
 
 void normalize(std::vector<float>& pcm, float peak) {
     float mx = 0.0f;
-    for (float v : pcm) mx = std::max(mx, std::fabs(v));
+    for (float v : pcm) mx = (std::max)(mx, std::fabs(v));
     if (mx > 0.0f) for (float& v : pcm) v *= peak / mx;
 }
 
@@ -174,8 +179,8 @@ struct Audio::Impl {
         // start() ne ferait rien (le son rejoue en silence).
         ma_sound_stop(&v->sound);
         ma_sound_seek_to_pcm_frame(&v->sound, 0);
-        ma_sound_set_volume(&v->sound, std::max(0.0f, volume));
-        ma_sound_set_pitch(&v->sound, std::max(0.1f, pitch));
+        ma_sound_set_volume(&v->sound, (std::max)(0.0f, volume));
+        ma_sound_set_pitch(&v->sound, (std::max)(0.1f, pitch));
         if (position) {
             float p[3]; toAudioSpace(position, p);
             ma_sound_set_spatialization_enabled(&v->sound, MA_TRUE);
@@ -268,7 +273,7 @@ void Audio::play2D(Sound id, float volume, float pitch) {
 }
 
 void Audio::setMasterVolume(float volume) {
-    if (initialized()) ma_engine_set_volume(&m_impl->engine, std::max(0.0f, volume));
+    if (initialized()) ma_engine_set_volume(&m_impl->engine, (std::max)(0.0f, volume));
 }
 
 float Audio::masterVolume() const {
