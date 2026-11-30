@@ -1,2 +1,2 @@
-cmake --build --preset windows-release
+cmake --build --preset windows-release -j 10
 pause
