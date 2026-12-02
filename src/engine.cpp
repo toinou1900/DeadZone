@@ -19,6 +19,10 @@ constexpr int   kMaxImpactSoundsPerFrame = 6;    // on ne joue que les chocs les
 constexpr float kStepLength             = 2.2f;  // metres entre deux bruits de pas
 constexpr float kLandingMinSpeed        = 4.0f;  // vitesse de chute (m/s) a partir de laquelle on entend l'atterrissage
 
+constexpr float kRunSpeedThreshold = 6.5f;   // m/s : au-dela, les pas sont ceux d'une course
+constexpr float kWalkNoise         = 0.25f;  // volume du bruit d'un pas de marche (1 = un tir)
+constexpr float kRunNoise          = 0.5f;   // volume du bruit d'un pas de course
+
 constexpr float kThrowSpeed = 16.0f;
 constexpr float kBoxHalfSize = 0.3f;
 
@@ -36,6 +40,7 @@ bool Engine::init(int argc, char** argv) {
     m_scene.setPhysics(&m_physics);
     m_audio.init(); // pas de peripherique audio : on continue sans son
 
+    loadEnemyTypes();
     buildDefaultScene();
     if (argc > 1) spawnModel(argv[1]);
 
@@ -103,6 +108,9 @@ void Engine::handleEvent(const SDL_Event& e) {
         if (e.key.repeat) break; // ignore la repetition automatique quand une touche reste enfoncee
         if (e.key.key == SDLK_ESCAPE) m_running = false;
         if (e.key.key == SDLK_B) throwBox();
+        if (e.key.key == SDLK_E) spawnEnemy();
+        if (e.key.key == SDLK_T && !m_enemyTypes.empty()) m_selectedType = (m_selectedType + 1) % m_enemyTypes.size();
+        if (e.key.key == SDLK_F5) loadEnemyTypes();
         if (e.key.key == SDLK_P) m_physicsPaused = !m_physicsPaused;
         if (e.key.key == SDLK_F) togglePlayerMode();
         if (e.key.key == SDLK_TAB) { m_mouseLocked = !m_mouseLocked; updateMouseCapture(); }
@@ -203,8 +211,10 @@ void Engine::updateAudio(float dt) {
         m_contacts.resize(kMaxImpactSoundsPerFrame);
     }
     std::uniform_real_distribution<float> pitchDist(0.9f, 1.1f);
-    for (const ContactEvent& c : m_contacts)
+    for (const ContactEvent& c : m_contacts) {
         m_audio.play(Sound::Impact, c.position, std::min(1.0f, std::max(0.15f, c.speed / 10.0f)), pitchDist(m_rng));
+        m_scene.emitNoise(c.position, std::min(0.6f, std::max(0.1f, c.speed / 15.0f))); // les ennemis l'entendent aussi
+    }
 
     // Pas et atterrissage du joueur
     if (!m_playerMode || dt <= 0.0f) { m_hasLastPos = false; return; }
@@ -215,11 +225,15 @@ void Engine::updateAudio(float dt) {
         if (horizontal < 3.0f && std::fabs(dy) < 3.0f) { // sinon : teleportation (reapparition...), on ignore
             const float feet[3] = {pos[0], pos[1] - m_scene.playerEyeHeight(), pos[2]};
             if (ground) {
-                if (!m_wasOnGround && m_airVy < -kLandingMinSpeed)
+                if (!m_wasOnGround && m_airVy < -kLandingMinSpeed) {
                     m_audio.play(Sound::Land, feet, std::min(1.0f, std::max(0.3f, -m_airVy / 12.0f)), pitchDist(m_rng));
+                    m_scene.emitNoise(feet, 0.5f, 0);
+                }
                 m_stepDistance += horizontal;
                 if (m_stepDistance >= kStepLength) {
                     m_audio.play(Sound::Footstep, feet, 0.6f, pitchDist(m_rng));
+                    // Courir fait plus de bruit que marcher : c'est ce qui permet d'avancer discretement
+                    m_scene.emitNoise(feet, (horizontal / dt) > kRunSpeedThreshold ? kRunNoise : kWalkNoise, 0);
                     m_stepDistance = 0.0f;
                 }
             } else {
@@ -277,6 +291,25 @@ void Engine::render(float dt) {
     if (models.size() > shown) m_renderer.text(2, y++, 0x07, "... et %u autres", static_cast<unsigned>(models.size() - shown));
     if (!m_error.empty())      m_renderer.text(1, y++, 0x0c, "Erreur : %s", m_error.c_str());
 
+    // --- Ennemis
+    y++;
+    if (!m_enemyTypes.empty())
+        m_renderer.text(1, y++, 0x0b, "Ennemi : %s   (E : faire apparaitre   T : changer de type   F5 : recharger enemies.ini)",
+                        m_enemyTypes[m_selectedType].name.c_str());
+    float camPos[3];
+    m_camera.position(camPos);
+    int shownEnemies = 0;
+    m_scene.registry().view<const Enemy, const Brain, const Transform>().each(
+        [&](const Enemy& enemy, const Brain& brain, const Transform& t) {
+        if (shownEnemies++ >= 8) return;
+        const float dx = t.position[0] - camPos[0], dy = t.position[1] - camPos[1], dz = t.position[2] - camPos[2];
+        static const uint8_t colors[4] = {0x0a, 0x0e, 0x0c, 0x06}; // inactif vert, alerte jaune, poursuite rouge, recherche orange
+        m_renderer.text(2, y++, colors[static_cast<int>(brain.state)], "- %s : %s (a %.0f m)", enemy.type.c_str(),
+                        aiStateName(brain.state), std::sqrt(dx * dx + dy * dy + dz * dz));
+    });
+    if (shownEnemies > 8) m_renderer.text(2, y++, 0x07, "... et %d autres", shownEnemies - 8);
+    for (size_t i = 0; i < m_enemyWarnings.size() && i < 3; ++i) m_renderer.text(1, y++, 0x0e, "enemies.ini : %s", m_enemyWarnings[i].c_str());
+
     m_renderer.endFrame();
 }
 
@@ -312,11 +345,38 @@ void Engine::fire() {
     m_camera.position(pos);
     m_camera.forward(fwd);
     m_audio.play2D(Sound::Shot, 0.8f);
+    m_scene.emitNoise(pos, 1.0f, 0); // un tir s'entend de loin
     ShotResult shot;
     if (m_scene.shoot(pos, fwd, kFireRange, kFireDamage, kFireImpulse, &shot)) {
         m_hitFlash = 0.15f;
         m_audio.play(shot.destroyed ? Sound::Break : Sound::Impact, shot.position, shot.destroyed ? 1.0f : 0.7f);
     }
+}
+
+void Engine::loadEnemyTypes() {
+    m_enemyWarnings.clear();
+    std::vector<EnemyType> types;
+    if (!::loadEnemyTypes("assets/enemies.ini", types, m_enemyWarnings)) types = defaultEnemyTypes();
+    m_enemyTypes = std::move(types);
+    if (m_selectedType >= m_enemyTypes.size()) m_selectedType = 0;
+    m_scene.applyEnemyTypes(m_enemyTypes); // les ennemis deja presents prennent les nouvelles valeurs
+}
+
+void Engine::spawnEnemy() {
+    if (m_enemyTypes.empty() || !checkPhysicsCapacity()) return;
+    float pos[3], fwd[3];
+    m_camera.position(pos);
+    m_camera.forward(fwd);
+    // 8 m devant, a l'horizontale ; le sol est cherche en tirant un rayon vers le bas
+    float hx = fwd[0], hz = fwd[2];
+    const float len = std::sqrt(hx * hx + hz * hz);
+    if (len > 1e-3f) { hx /= len; hz /= len; } else { hx = 0.0f; hz = 1.0f; }
+    const float origin[3] = {pos[0] + hx * 8.0f, pos[1] + 2.0f, pos[2] + hz * 8.0f}, down[3] = {0.0f, -1.0f, 0.0f};
+    RayHit ground;
+    if (!m_physics.raycast(origin, down, 60.0f, ground)) { m_error = "Pas de sol devant toi pour faire apparaitre un ennemi"; return; }
+    m_error.clear();
+    std::uniform_real_distribution<float> yawDist(-3.14159f, 3.14159f);
+    m_scene.createEnemy(m_enemyTypes[m_selectedType], origin[0], ground.position[1] + 0.05f, origin[2], yawDist(m_rng));
 }
 
 void Engine::throwBox() {

@@ -4,6 +4,8 @@
 
 #include "model.h"
 
+#include <entt/entt.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -106,4 +108,53 @@ struct Health {
 // Duree de vie : l'entite est detruite quand `remaining` (secondes) arrive a zero (marques d'impact...).
 struct Lifetime {
     float remaining = 1.0f;
+};
+
+// ------------------------------------------------------------------ Intelligence artificielle (ennemis, bots)
+// Tout est exprime en unites "humaines" (metres, degres, secondes) et en donnees pures : un fichier (enemies.ini),
+// puis l'editeur, n'auront qu'a modifier ces champs.
+
+// Equipe : deux entites d'equipes differentes sont hostiles. Le joueur est dans l'equipe 0.
+struct Team {
+    int id = 0;
+};
+
+// Ce que l'entite voit et entend.
+struct Perception {
+    float sightRange   = 25.0f;  // distance maximale de vue (m)
+    float sightFov     = 110.0f; // champ de vision horizontal total (degres)
+    float eyeHeight    = 1.6f;   // hauteur des yeux au-dessus des pieds (m)
+    float hearingRange = 18.0f;  // distance a laquelle un bruit de volume 1 (un tir) est entendu (m) ; un bruit de volume 0,25 l'est 4 fois moins loin
+    float reactionTime = 0.15f;  // intervalle entre deux regards (s) : plus il est grand, plus l'ennemi reagit lentement
+    float forgetTime   = 5.0f;   // duree pendant laquelle il cherche, une fois arrive au dernier endroit connu, avant de renoncer (s)
+};
+
+// Deplacement. Le type decrit le mode de locomotion (d'autres viendront : rampant, volant...).
+struct Locomotion {
+    enum class Type { Walker };       // marche sur le sol
+    Type  type         = Type::Walker;
+    float walkSpeed    = 2.0f;        // m/s (alerte, recherche)
+    float runSpeed     = 5.0f;        // m/s (poursuite)
+    float turnSpeed    = 240.0f;      // degres par seconde
+    float stopDistance = 1.2f;        // distance a laquelle il s'arrete devant sa cible / le point a atteindre (m)
+    float yaw          = 0.0f;        // orientation actuelle (radians) : 0 = regarde vers +Z, comme la camera
+};
+
+enum class AIState { Idle, Alert, Chase, Search };
+
+// Etat mental d'un ennemi : ce qu'il fait et ce qu'il sait.
+struct Brain {
+    AIState      state          = AIState::Idle;
+    entt::entity target         = entt::null; // derniere cible vue
+    float        lastKnown[3]   = {0.0f, 0.0f, 0.0f}; // dernier endroit ou il a vu / entendu quelque chose
+    bool         hasLastKnown   = false;
+    bool         canSeeTarget   = false;
+    float        stateTime      = 0.0f;       // temps passe dans l'etat actuel
+    float        waitTime       = 0.0f;       // temps passe arrive au but, a attendre
+    float        thinkTimer     = 0.0f;       // compte a rebours jusqu'au prochain regard
+};
+
+// Marque une entite comme ennemi ; `type` est le nom du type dans enemies.ini.
+struct Enemy {
+    std::string type;
 };

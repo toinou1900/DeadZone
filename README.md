@@ -2,7 +2,7 @@
 
 Squelette : SDL3 (fenetre/entrees) + bgfx (rendu). Cible : Windows et Linux.
 Contenu actuel : rendu 3D, camera libre, chargement de modeles (Assimp : FBX, OBJ, STL, glTF/GLB, PLY, DAE, 3DS) avec
-textures, ECS (EnTT) et physique (Jolt), joueur, tir et audio 3D (miniaudio). Shaders dans `shaders/`, compiles au build.
+textures, ECS (EnTT) et physique (Jolt), joueur, tir, audio 3D (miniaudio) et ennemis (IA : vue, ouie, memoire). Shaders dans `shaders/`, compiles au build.
 
 ## Prerequis
 - CMake >= 3.24, Git
@@ -40,6 +40,9 @@ Dans les deux modes :
 - Suppr / Retour arriere : retirer le dernier objet ajoute (modele ou boite)
 - V : activer / couper la synchronisation verticale (vsync)
 - **M** : couper / remettre le son
+- **E** : faire apparaitre un ennemi du type selectionne (8 m devant toi, orientation au hasard)
+- **T** : changer de type d'ennemi
+- **F5** : recharger `assets/enemies.ini` (les ennemis deja presents prennent les nouvelles valeurs)
 - Echap : quitter
 
 ## Notes
@@ -102,14 +105,41 @@ Dans les deux modes :
 - Repere : le moteur est en main gauche (+Z devant), miniaudio en main droite ; `audio.cpp` inverse Z, sinon la gauche
   et la droite seraient inversees.
 
+## Ennemis (IA)
+Un ennemi est une entite avec les composants `Enemy`, `Team`, `Perception`, `Locomotion`, `Brain`, `CharacterBody`
+(`ai.cpp` fait tourner le tout). Tout est regle par des donnees pures dans **`assets/enemies.ini`** : modifie le fichier
+pendant que le jeu tourne, appuie sur **F5**, et les ennemis deja presents changent de comportement. L'editeur futur
+n'aura qu'a modifier ces memes champs. Le fichier decrit chaque parametre.
+
+- **Vue** : `sight_range` (portee), `sight_fov` (champ de vision), `eye_height`, `reaction_time` (intervalle entre deux
+  regards). L'ennemi voit une cible s'il est assez proche, si elle est dans son champ de vision ET si aucun obstacle
+  (mur, bloc...) ne la cache (rayon de Jolt des yeux vers la cible).
+- **Ouie** : chaque action emet un **bruit** avec un volume : tir 1, pas de course 0,5, pas de marche 0,25, atterrissage 0,5,
+  objet qui tombe jusqu'a 0,6. Un ennemi l'entend s'il est plus proche que `hearing_range x volume`.
+  Marcher est donc plus discret que courir, et un tir s'entend de tres loin.
+- **Equipes** (`team`) : deux equipes differentes sont hostiles. Le joueur est l'equipe 0 ; des ennemis d'equipes 1 et 2
+  se voient et s'entendent entre eux. Les allies ne s'alertent pas.
+- **Cerveau** : inactif (vert) -> alerte si bruit (jaune) -> poursuite si cible vue (rouge) -> recherche si cible perdue
+  (orange) : il va au dernier endroit connu (sans "tricher" : il ne suit pas la cible entre deux regards), cherche
+  `forget_time` secondes, puis retourne au calme. La couleur de l'ennemi montre son etat ; une bande sombre sur sa face
+  avant montre ou il regarde.
+- **Deplacement** : il pivote a `turn_speed` vers son but, puis avance (`walk_speed` en alerte, `run_speed` en poursuite).
+  Il glisse le long des obstacles, mais il n'y a **pas encore de recherche de chemin** : il va tout droit, donc un mur
+  peut le bloquer. Autres modes de deplacement (rampant, volant...) : a venir (champ `Locomotion::type`).
+- **Types fournis** : Sentinelle (voit loin, champ etroit, lente), Rodeur (voit peu, entend tout, rapide), Sourd (voit
+  normalement, n'entend presque rien). Tu les tues a coups de tir (clic gauche).
+- Pas encore : attaque (ils te poursuivent et s'arretent devant toi), recherche de chemin, patrouille.
+
 ## Structure du code (src/)
 | Fichier | Role |
 |---|---|
 | `main.cpp` | Point d'entree : cree le moteur et le lance |
 | `engine.*` | `Engine` : boucle de jeu, evenements, relie tous les modules |
-| `components.h` | Composants ECS (donnees pures) : `Name`, `Transform`, `Spin`, `RigidBody`, `CharacterBody`, `Player`, `Health`, `Lifetime`, `MeshRenderer`, `CubeRenderer`, `BoxRenderer` |
+| `components.h` | Composants ECS (donnees pures) : `Name`, `Transform`, `Spin`, `RigidBody`, `CharacterBody`, `Player`, `Health`, `Lifetime`, `Team`, `Perception`, `Locomotion`, `Brain`, `Enemy`, `MeshRenderer`, `CubeRenderer`, `BoxRenderer` |
 | `transform_math.h` | Maths : quaternions, matrice monde d'un `Transform` |
 | `scene.*` | `Scene` : registre EnTT, creation d'entites et systemes (animation, physique, rendu) |
+| `ai.*` | IA des ennemis : vue (champ + ligne de vue), ouie (bruits), etats, deplacement |
+| `enemy_types.*` | Types d'ennemis : donnees pures lues dans `assets/enemies.ini` |
 | `audio.*` | `Audio` : miniaudio, sons generes par le code, voix positionnees dans l'espace |
 | `physics.*` | `Physics` : moteur physique Jolt (corps en boite, pas fixe), cache l'API de Jolt |
 | `window.*` | `Window` : fenetre SDL3, handles natifs, capture de la souris |
@@ -125,7 +155,7 @@ physiques et les buffers GPU des modeles sont liberes a ce moment).
 ## ECS (EnTT)
 - **Entite** : un simple identifiant. **Composant** : des donnees (`components.h`). **Systeme** : une fonction qui
   parcourt les entites ayant certains composants (`scene.cpp`).
-- Systemes actuels : `createBodiesSystem`, `playerSystem`, `syncTransformsSystem` (physique), `spinSystem` (animation des entites
+- Systemes actuels : `createBodiesSystem`, `aiSystem` (ennemis), `playerSystem`, `syncTransformsSystem` (physique), `spinSystem` (animation des entites
   sans corps physique) et `renderSystem` (Transform + MeshRenderer / CubeRenderer / BoxRenderer).
 - `Transform` stocke l'orientation en **quaternion** (x, y, z, w), comme Jolt.
 - Pour ajouter un comportement : creer un composant, l'attacher a des entites, ecrire un systeme et l'appeler dans

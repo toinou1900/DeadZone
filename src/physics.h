@@ -34,6 +34,12 @@ struct RayHit {
     float    distance    = 0.0f;
 };
 
+// Options d'un tir de rayon : quels personnages ignorer.
+struct RayFilter {
+    bool     ignoreAllCharacters = true;        // vrai : aucun personnage n'est touche (lignes de vue, joueur lui-meme)
+    uint32_t ignoreCharacter     = 0xFFFFFFFFu; // sinon : on ignore seulement ce personnage (le tireur)
+};
+
 // Un choc entre deux corps (un seul evenement par nouveau contact).
 struct ContactEvent {
     float position[3] = {0.0f, 0.0f, 0.0f}; // point de contact (repere du monde)
@@ -74,8 +80,12 @@ public:
     void collectContacts(std::vector<ContactEvent>& out);
 
     // Tire un rayon (direction unitaire) et retourne le premier corps touche dans `maxDistance`.
-    // Les personnages (le joueur lui-meme) sont ignores.
-    bool raycast(const float origin[3], const float direction[3], float maxDistance, RayHit& hit) const;
+    // Par defaut les personnages sont ignores (le joueur ne se touche pas lui-meme) ; voir RayFilter.
+    bool raycast(const float origin[3], const float direction[3], float maxDistance, RayHit& hit,
+                 const RayFilter& filter = RayFilter()) const;
+
+    // Vrai si aucun corps (hors personnages) ne se trouve entre les deux points : sert a la vue des ennemis.
+    bool lineOfSight(const float from[3], const float to[3]) const;
 
     // Applique une impulsion (N.s) a un corps dynamique, au point donne (repere du monde) : il est pousse et peut tourner.
     void applyImpulse(uint32_t body, const float impulse[3], const float point[3]);
@@ -93,6 +103,7 @@ public:
     void moveCharacter(uint32_t character, float vx, float vz, bool jump, float jumpSpeed, float airControl);
 
     bool characterOnGround(uint32_t character) const;
+    uint32_t characterBodyId(uint32_t character) const; // corps "interieur" du personnage (pour reconnaitre un tir)
     bool getCharacterPosition(uint32_t character, float feet[3]) const; // position des pieds
     void teleportCharacter(uint32_t character, const float feet[3]);    // deplace les pieds, annule la vitesse
 

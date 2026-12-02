@@ -1,7 +1,9 @@
 // DeadZone Engine - la scene : un registre ECS (EnTT) + les systemes qui le font vivre
 #pragma once
 
+#include "ai.h"
 #include "components.h"
+#include "enemy_types.h"
 
 #include <entt/entt.hpp>
 
@@ -34,6 +36,15 @@ public:
                            float halfSize, const float color[4]);
     // Joueur : personnage en capsule (1,8 m), vu a la premiere personne. (x, feetY, z) = position des pieds.
     entt::entity createPlayer(float x, float feetY, float z);
+
+    // Ennemi : personnage pilote par l'IA (voit, entend, poursuit). (x, feetY, z) = position des pieds.
+    entt::entity createEnemy(const EnemyType& type, float x, float feetY, float z, float yaw = 0.0f);
+    // Applique de nouvelles valeurs de types (rechargement de enemies.ini) aux ennemis deja presents.
+    // La taille de la capsule et l'etat courant (poursuite, sante...) ne changent pas.
+    void applyEnemyTypes(const std::vector<EnemyType>& types);
+
+    // Emet un bruit (tir, pas, choc...) que les ennemis proches peuvent entendre a la prochaine image.
+    void emitNoise(const float position[3], float loudness, int sourceTeam = -1);
 
     // Supprime le dernier objet ajoute par l'utilisateur (modele ou boite lancee). Retourne false s'il n'y en a pas.
     bool destroyLastSpawned();
@@ -76,6 +87,7 @@ private:
     std::vector<entt::entity> m_models;  // modeles 3D charges (pour l'affichage)
     std::vector<entt::entity> m_spawned; // objets ajoutes par l'utilisateur, dans l'ordre (pour "retirer le dernier")
     entt::entity              m_player = entt::null;
+    std::vector<NoiseEvent>   m_noises;  // bruits emis depuis la derniere image (consommes par l'IA)
     Physics*                  m_physics = nullptr;
     bool                      m_hookConnected = false;
 };

@@ -154,6 +154,8 @@ add_executable(DeadZone
     src/scene.cpp
     src/physics.cpp
     src/audio.cpp
+    src/ai.cpp
+    src/enemy_types.cpp
     src/texture.cpp
     ${DZ_VS_FILES} ${DZ_FS_FILES})
 target_include_directories(DeadZone PRIVATE ${DZ_SHADER_OUT} ${stb_SOURCE_DIR} ${miniaudio_SOURCE_DIR})

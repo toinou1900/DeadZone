@@ -288,12 +288,15 @@ uint32_t Physics::bodyCount() const {
     return m_impl ? m_impl->system.GetNumBodies() : 0;
 }
 
-bool Physics::raycast(const float origin[3], const float direction[3], float maxDistance, RayHit& hit) const {
+bool Physics::raycast(const float origin[3], const float direction[3], float maxDistance, RayHit& hit,
+                      const RayFilter& filter) const {
     if (!m_impl) return false;
 
-    std::vector<JPH::BodyID> ignored; // le joueur ne doit pas se toucher lui-meme (le rayon part de ses yeux)
-    for (const auto& c : m_impl->characters)
-        if (c) ignored.push_back(c->character->GetInnerBodyID());
+    std::vector<JPH::BodyID> ignored; // le tireur ne doit pas se toucher lui-meme (le rayon part de ses yeux)
+    for (uint32_t i = 0; i < m_impl->characters.size(); ++i) {
+        const auto& c = m_impl->characters[i];
+        if (c && (filter.ignoreAllCharacters || i == filter.ignoreCharacter)) ignored.push_back(c->character->GetInnerBodyID());
+    }
 
     const JPH::RRayCast ray(JPH::RVec3(origin[0], origin[1], origin[2]),
                             JPH::Vec3(direction[0], direction[1], direction[2]) * maxDistance);
@@ -317,6 +320,15 @@ bool Physics::raycast(const float origin[3], const float direction[3], float max
         hit.normal[0] = n.GetX(); hit.normal[1] = n.GetY(); hit.normal[2] = n.GetZ();
     }
     return true;
+}
+
+bool Physics::lineOfSight(const float from[3], const float to[3]) const {
+    float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (dist < 1e-4f) return true;
+    for (float& v : d) v /= dist;
+    RayHit hit;
+    return !raycast(from, d, dist - 0.05f, hit); // un obstacle devant la cible la cache
 }
 
 void Physics::applyImpulse(uint32_t body, const float impulse[3], const float point[3]) {
@@ -372,6 +384,11 @@ void Physics::moveCharacter(uint32_t id, float vx, float vz, bool jump, float ju
     c->desiredVx = vx; c->desiredVz = vz;
     c->jumpSpeed = jumpSpeed; c->airControl = airControl;
     c->jumpRequested = c->jumpRequested || jump; // memorise un appui court (images sans pas de simulation)
+}
+
+uint32_t Physics::characterBodyId(uint32_t id) const {
+    const Impl::CharacterState* c = m_impl ? m_impl->character(id) : nullptr;
+    return c ? c->character->GetInnerBodyID().GetIndexAndSequenceNumber() : kInvalidBody;
 }
 
 bool Physics::characterOnGround(uint32_t id) const {

@@ -30,6 +30,11 @@ inline void quatNlerp(const float a[4], const float b[4], float t, float out[4])
     quatNormalize(out);
 }
 
+// Quaternion d'une rotation autour de l'axe Y (vertical) : `yaw` en radians, 0 = regarde vers +Z.
+inline void quatFromYaw(float yaw, float out[4]) {
+    out[0] = 0.0f; out[1] = std::sin(0.5f * yaw); out[2] = 0.0f; out[3] = std::cos(0.5f * yaw);
+}
+
 // Quaternion d'une rotation de vecteur `w` (axe = direction, angle = longueur, en radians) multipliee par dt.
 inline void quatFromRotationVector(const float w[3], float dt, float out[4]) {
     const float len = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);

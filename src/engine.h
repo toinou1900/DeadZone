@@ -36,6 +36,8 @@ private:
     void togglePlayerMode();                  // joueur <-> camera libre
     void fire();                              // un tir depuis la camera
     void updateAudio(float dt);               // oreilles, sons d'impact, pas du joueur
+    void loadEnemyTypes();                    // lit assets/enemies.ini (types par defaut si absent) et met a jour les ennemis presents
+    void spawnEnemy();                        // fait apparaitre un ennemi du type selectionne devant le joueur
     void updateMouseCapture();                // capture la souris si clic droit maintenu ou souris verrouillee
     bool checkPhysicsCapacity();              // false (et message d'erreur) si le moteur physique est plein
 
@@ -47,6 +49,11 @@ private:
     Scene    m_scene;
 
     std::string  m_error;
+
+    // Types d'ennemis (assets/enemies.ini)
+    std::vector<EnemyType>   m_enemyTypes;
+    size_t                   m_selectedType = 0;
+    std::vector<std::string> m_enemyWarnings;
     std::mt19937 m_rng{12345};
 
     bool     m_running       = false;

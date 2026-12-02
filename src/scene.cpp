@@ -123,13 +123,15 @@ void syncTransformsSystem(entt::registry& registry, const Physics& physics, int 
         pushState(rb.state, p, r, newStep);
         applyState(rb.state, alpha, t);
     });
-    registry.view<Transform, CharacterBody>().each([&](Transform& t, CharacterBody& cb) {
+    registry.view<Transform, CharacterBody>().each([&](entt::entity entity, Transform& t, CharacterBody& cb) {
         float feet[3];
         if (cb.body == CharacterBody::kNoBody || !physics.getCharacterPosition(cb.body, feet)) return;
         const float center[3] = {feet[0], feet[1] + cb.halfHeight + cb.radius, feet[2]};
-        const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // le personnage ne tourne jamais
+        const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // le joueur ne tourne jamais (la camera s'en charge)
         pushState(cb.state, center, identity, newStep);
         applyState(cb.state, alpha, t);
+        // Un ennemi, lui, se tourne dans la direction ou il regarde
+        if (const Locomotion* loco = registry.try_get<Locomotion>(entity)) quatFromYaw(loco->yaw, t.rotation);
     });
 }
 
@@ -149,6 +151,20 @@ void renderSystem(entt::registry& registry, Renderer& renderer) {
     registry.view<Transform, BoxRenderer>().each([&](const Transform& t, const BoxRenderer& b) {
         transformToMatrix(t, world);
         renderer.drawBox(world, b.color, b.checker, b.repeat);
+    });
+    // Visiere des ennemis : une bande sombre a la hauteur des yeux, sur la face avant (montre ou ils regardent)
+    registry.view<Transform, Locomotion, Perception, CharacterBody, Enemy>().each(
+        [&](const Transform& t, const Locomotion& loco, const Perception& p, const CharacterBody& cb, const Enemy&) {
+        Transform visor;
+        const float up = p.eyeHeight - (cb.halfHeight + cb.radius); // hauteur des yeux par rapport au centre
+        visor.position[0] = t.position[0] + std::sin(loco.yaw) * cb.radius;
+        visor.position[1] = t.position[1] + up;
+        visor.position[2] = t.position[2] + std::cos(loco.yaw) * cb.radius;
+        for (int i = 0; i < 4; ++i) visor.rotation[i] = t.rotation[i];
+        visor.scale[0] = cb.radius * 0.75f; visor.scale[1] = 0.07f; visor.scale[2] = 0.12f;
+        transformToMatrix(visor, world);
+        static const float dark[4] = {0.05f, 0.05f, 0.07f, 1.0f};
+        renderer.drawBox(world, dark, false, 1.0f);
     });
 }
 
@@ -263,8 +279,57 @@ entt::entity Scene::createPlayer(float x, float feetY, float z) {
     Player player;
     player.spawn[0] = x; player.spawn[1] = feetY; player.spawn[2] = z;
     m_registry.emplace<Player>(e, player);
+    m_registry.emplace<Team>(e, Team{0}); // le joueur est l'equipe 0 : les ennemis le voient et l'entendent
     m_player = e;
     return e;
+}
+
+entt::entity Scene::createEnemy(const EnemyType& type, float x, float feetY, float z, float yaw) {
+    const entt::entity e = m_registry.create();
+    m_registry.emplace<Name>(e, Name{type.name});
+    CharacterBody cb;
+    cb.radius = type.radius; cb.halfHeight = type.halfHeight;
+    Transform t;
+    setPosition(t, x, feetY + cb.halfHeight + cb.radius, z); // le Transform est le centre de la capsule
+    t.scale[0] = cb.radius; t.scale[1] = cb.halfHeight + cb.radius; t.scale[2] = cb.radius; // taille de la boite d'affichage
+    quatFromYaw(yaw, t.rotation);
+    m_registry.emplace<Transform>(e, t);
+    m_registry.emplace<CharacterBody>(e, cb);
+    m_registry.emplace<Team>(e, Team{type.team});
+    m_registry.emplace<Perception>(e, type.perception);
+    Locomotion loco = type.locomotion;
+    loco.yaw = yaw;
+    m_registry.emplace<Locomotion>(e, loco);
+    m_registry.emplace<Brain>(e);
+    m_registry.emplace<Enemy>(e, Enemy{type.name});
+    m_registry.emplace<Health>(e, Health{type.health});
+    BoxRenderer box; // la couleur suit l'etat (voir ai.cpp)
+    box.color[0] = 0.45f; box.color[1] = 0.75f; box.color[2] = 0.45f;
+    m_registry.emplace<BoxRenderer>(e, box);
+    return e;
+}
+
+void Scene::applyEnemyTypes(const std::vector<EnemyType>& types) {
+    m_registry.view<Enemy, Perception, Locomotion, Team>().each([&](const Enemy& enemy, Perception& p, Locomotion& l, Team& team) {
+        for (const EnemyType& ty : types) {
+            if (ty.name != enemy.type) continue;
+            p = ty.perception;
+            const float yaw = l.yaw;           // l'orientation actuelle est conservee
+            l = ty.locomotion;
+            l.yaw = yaw;
+            team.id = ty.team;
+            break;
+        }
+    });
+}
+
+void Scene::emitNoise(const float position[3], float loudness, int sourceTeam) {
+    if (m_noises.size() >= 256) return; // garde-fou : un gros tas d'objets ne doit pas saturer la file
+    NoiseEvent n;
+    for (int i = 0; i < 3; ++i) n.position[i] = position[i];
+    n.loudness = loudness;
+    n.sourceTeam = sourceTeam;
+    m_noises.push_back(n);
 }
 
 bool Scene::destroyLastSpawned() {
@@ -304,6 +369,11 @@ entt::entity Scene::findByBody(uint32_t body) const {
     m_registry.view<const RigidBody>().each([&](entt::entity e, const RigidBody& rb) {
         if (rb.body == body) found = e;
     });
+    if (found == entt::null && m_physics) { // un personnage (ennemi) est reconnu par son corps "interieur"
+        m_registry.view<const CharacterBody>().each([&](entt::entity e, const CharacterBody& cb) {
+            if (cb.body != CharacterBody::kNoBody && m_physics->characterBodyId(cb.body) == body) found = e;
+        });
+    }
     return found;
 }
 
@@ -311,7 +381,11 @@ bool Scene::shoot(const float origin[3], const float direction[3], float range, 
                   ShotResult* result) {
     if (!m_physics) return false;
     RayHit hit;
-    if (!m_physics->raycast(origin, direction, range, hit)) return false;
+    RayFilter filter; // le tireur ne se touche pas lui-meme, mais les ennemis sont touches
+    filter.ignoreAllCharacters = false;
+    if (m_player != entt::null && m_registry.valid(m_player))
+        if (const CharacterBody* shooter = m_registry.try_get<CharacterBody>(m_player)) filter.ignoreCharacter = shooter->body;
+    if (!m_physics->raycast(origin, direction, range, hit, filter)) return false;
     if (result) { for (int i = 0; i < 3; ++i) result->position[i] = hit.position[i]; result->destroyed = false; }
 
     // Marque d'impact : un petit cube jaune qui disparait vite
@@ -330,8 +404,8 @@ bool Scene::shoot(const float origin[3], const float direction[3], float range, 
     if (target == entt::null) return true; // corps sans entite (ne devrait pas arriver) : l'impact est quand meme affiche
 
     // Poussee : seulement les corps dynamiques (le sol ne bouge pas)
-    const RigidBody& rb = m_registry.get<RigidBody>(target);
-    if (rb.dynamic) {
+    const RigidBody* rb = m_registry.try_get<RigidBody>(target);
+    if (rb && rb->dynamic) {
         const float push[3] = {direction[0] * impulse, direction[1] * impulse, direction[2] * impulse};
         m_physics->applyImpulse(hit.body, push, hit.position);
     }
@@ -403,6 +477,8 @@ void Scene::update(float dt) {
 void Scene::updatePhysics(float dt) {
     if (!m_physics) return;
     for (const entt::entity e : createBodiesSystem(m_registry, *m_physics)) removeEntity(e); // moteur plein
+    aiSystem(m_registry, *m_physics, m_noises, dt);   // les ennemis voient, entendent, decident, marchent
+    m_noises.clear();
     playerSystem(m_registry, *m_physics);
     const int steps = m_physics->update(dt);
     syncTransformsSystem(m_registry, *m_physics, steps, m_physics->interpolationAlpha());
