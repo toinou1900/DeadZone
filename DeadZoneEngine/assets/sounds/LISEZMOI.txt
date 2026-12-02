@@ -1,3 +1,0 @@
-Dossier optionnel : des fichiers WAV deposes ici remplacent les sons generes par le code.
-Noms reconnus : shot.wav, impact.wav, break.wav, step.wav, land.wav
-(le moteur cherche "assets/sounds/" depuis le dossier de lancement ; mono ou stereo, n'importe quelle frequence).
